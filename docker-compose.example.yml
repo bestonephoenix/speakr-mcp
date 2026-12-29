@@ -12,7 +12,8 @@
 
 services:
   speakr-mcp:
-    image: ghcr.io/bestonephoenix/speakr-mcp:v2
+    # Pin to :2 or :2.0.0 if you prefer explicit version tags over :latest.
+    image: ghcr.io/bestonephoenix/speakr-mcp:latest
     # build: .   # uncomment to build from source instead of pulling
     container_name: speakr-mcp
     restart: unless-stopped
