@@ -23,6 +23,8 @@ services:
       - ALL
     environment:
       SPEAKR_API_URL: "http://speakr:8000/api/v1"
+      # Public browser URL of Speakr so tool responses include clickable deep links
+      # SPEAKR_PUBLIC_URL: "https://speakr.example.com"
       # Optional single-user fallback token. Leave unset for per-request Bearer auth.
       # SPEAKR_TOKEN: "${SPEAKR_TOKEN}"
       # Tool profile: "qa" (default, 5 tools: read + Q&A) or "readonly" (4 tools, no AI calls)

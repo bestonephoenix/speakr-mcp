@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createSpeakrClient } from "./speakr-client.mjs";
-import { registerSpeakrTools } from "./tools.mjs";
+import { registerSpeakrTools, buildServerInstructions } from "./tools.mjs";
 import { createLogger } from "./logger.mjs";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -302,10 +302,15 @@ export function createMcpHttpServer(config, { fetchImpl = fetch, logger: provide
     }
 
     const client = makeClient(token);
-    const mcpServer = new McpServer({
-      name: "speakr",
-      version: config.version,
-    });
+    const mcpServer = new McpServer(
+      {
+        name: "speakr",
+        version: config.version,
+      },
+      {
+        instructions: buildServerInstructions(config),
+      }
+    );
     registerSpeakrTools(mcpServer, client, config, { logger, actor });
 
     const transport = new StreamableHTTPServerTransport({

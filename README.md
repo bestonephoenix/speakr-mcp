@@ -11,6 +11,7 @@ Designed to run beside Speakr on the same Docker network, exposing **5 focused t
 - **Dropped `@ivotoby/openapi-mcp-server`** — uses the official `@modelcontextprotocol/sdk` directly with Zod validation and a minimal dependency tree
 - **Stateless HTTP transport** — no session memory leaks, no reconnect loops after restarts, clean horizontal scaling, full Hermes compatibility (`enableJsonResponse: true`)
 - **Context-safe transcript reading** — defaults to windowed JSON segments (`max_segments: 100`) using Speakr's `start`/`end`/`max_segments` pagination (`next_start`/`has_more`)
+- **Clickable recording deep links** — set `SPEAKR_PUBLIC_URL` so every recording, search hit, transcript, chat source, and citation includes `recording_id`, `url` (`<public>/recordings/<id>?t=<sec>`), and `markdown_link` (`[Title (#id)](url)`), reinforced via MCP server `instructions`
 - **HTTP hardening & ops** — `Origin` validation, request body size cap, upstream timeouts, `/health` + `/ready`, graceful `SIGTERM`/`SIGINT` shutdown, `read_only` Docker setup, and automated tests in CI
 
 ## Tools
@@ -32,6 +33,7 @@ Set `SPEAKR_TOOL_PROFILE=readonly` to omit `ask_recordings` (requiring only the 
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `SPEAKR_API_URL` | no | `http://speakr:8000/api/v1` | Internal Speakr API v1 base URL as seen from this container. |
+| `SPEAKR_PUBLIC_URL` | no | *(relative paths)* | Public browser URL of Speakr (e.g. `https://speakr.example.com`). When set, tool responses return full clickable deep links (`.../recordings/<id>?t=<sec>`) and `markdown_link` citations. |
 | `SPEAKR_TOOL_PROFILE` | no | `qa` | `qa` (5 tools) or `readonly` (4 tools, omits `ask_recordings`). |
 | `SPEAKR_TOKEN` | no | — | Optional single-user fallback token. **Leave unset** for multi-user Bearer passthrough. |
 | `MCP_REQUIRE_AUTH` | no | `true` if `SPEAKR_TOKEN` unset | Force inbound `Authorization: Bearer <token>` even if `SPEAKR_TOKEN` is set. |

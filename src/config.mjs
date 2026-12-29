@@ -44,6 +44,23 @@ export function loadConfig(env = process.env) {
   }
   const apiUrl = apiUrlRaw.replace(/\/+$/, "");
 
+  let publicUrl = null;
+  if (env.SPEAKR_PUBLIC_URL && env.SPEAKR_PUBLIC_URL.trim()) {
+    const rawPublic = env.SPEAKR_PUBLIC_URL.trim();
+    let parsedPublic;
+    try {
+      parsedPublic = new URL(rawPublic);
+    } catch {
+      throw new Error(`SPEAKR_PUBLIC_URL must be a valid URL (got "${rawPublic}")`);
+    }
+    if (parsedPublic.protocol !== "http:" && parsedPublic.protocol !== "https:") {
+      throw new Error(
+        `SPEAKR_PUBLIC_URL must use http:// or https:// (got "${parsedPublic.protocol}")`
+      );
+    }
+    publicUrl = rawPublic.replace(/\/+$/, "");
+  }
+
   const toolProfile = (env.SPEAKR_TOOL_PROFILE || "qa").trim().toLowerCase();
   if (!VALID_PROFILES.has(toolProfile)) {
     throw new Error(
@@ -87,6 +104,7 @@ export function loadConfig(env = process.env) {
   return {
     version: SERVER_VERSION,
     apiUrl,
+    publicUrl,
     toolProfile,
     defaultToken,
     requireAuth,

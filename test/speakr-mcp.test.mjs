@@ -48,7 +48,7 @@ function startMockSpeakr() {
       return json(200, {
         query: url.searchParams.get("q"),
         mode_used: "keyword",
-        results: [{ recording_id: 1, title: "Planning Sync", snippet: "budget approved" }],
+        results: [{ recording_id: 1, title: "Planning [Q4]", start_time: 75.8, snippet: "budget approved" }],
         page: 1,
         has_more: false,
       });
@@ -105,7 +105,7 @@ function startMockSpeakr() {
           token_scopes: ["read"],
         });
       }
-      return json(200, { response: "They agreed on v2.", sources: [{ start: 10, text: "v2" }] });
+      return json(200, { response: "They agreed on v2.", sources: [{ start_time: 10.4, text: "v2" }] });
     }
 
     if (url.pathname === "/api/v1/inquire" && req.method === "POST") {
@@ -114,7 +114,7 @@ function startMockSpeakr() {
       }
       return json(200, {
         answer: "Across meetings, v2 ships next.",
-        citations: [{ n: 1, recording_id: 42, title: "Architecture Review" }],
+        citations: [{ n: 1, recording_id: 42, title: "Architecture Review", start_time: 120, url: "/recordings/42?t=120" }],
         mode_used: "rag",
         steps: 1,
       });
@@ -560,6 +560,106 @@ test("INFO audit logs record who connected/interacted without leaking secrets or
     assert.match(warnLines[0], /\[WARN\] auth\.rejected/);
   } finally {
     await mcp.close();
+    await speakr.close();
+  }
+});
+
+test("attaches clickable Speakr deep links and server instructions", async () => {
+  assert.throws(() => loadConfig({ SPEAKR_PUBLIC_URL: "javascript:alert(1)" }));
+  const cfg = loadConfig({ SPEAKR_PUBLIC_URL: "https://speakr.example.com///" });
+  assert.equal(cfg.publicUrl, "https://speakr.example.com");
+
+  const speakr = await startMockSpeakr();
+  const mcpPublic = await startMcp({
+    SPEAKR_API_URL: speakr.url,
+    SPEAKR_PUBLIC_URL: "https://speakr.example.com/",
+  });
+  const mcpRelative = await startMcp({ SPEAKR_API_URL: speakr.url });
+
+  try {
+    const pub = await connectClient(mcpPublic.mcpUrl, "alice-token");
+    assert.match(pub.client.getInstructions() || "", /https:\/\/speakr\.example\.com\/recordings\/42/);
+
+    // list mode
+    const list = JSON.parse(
+      (await pub.client.callTool({ name: "find_recordings", arguments: {} })).content[0].text
+    );
+    assert.equal(list.recordings[0].url, "https://speakr.example.com/recordings/1");
+    assert.equal(list.recordings[0].recording_id, 1);
+    assert.equal(
+      list.recordings[0].markdown_link,
+      "[Rec for alice-token (#1)](https://speakr.example.com/recordings/1)"
+    );
+
+    // search mode with timestamp + bracket escaping
+    const search = JSON.parse(
+      (await pub.client.callTool({ name: "find_recordings", arguments: { query: "budget" } })).content[0].text
+    );
+    assert.equal(search.results[0].url, "https://speakr.example.com/recordings/1?t=75");
+    assert.equal(
+      search.results[0].markdown_link,
+      "[Planning \\[Q4\\] (#1)](https://speakr.example.com/recordings/1?t=75)"
+    );
+
+    // changes mode
+    const changes = JSON.parse(
+      (await pub.client.callTool({ name: "find_recordings", arguments: { cursor: "cur-1" } })).content[0].text
+    );
+    assert.equal(changes.changes[0].recording.url, "https://speakr.example.com/recordings/1");
+
+    // get_recording
+    const rec = JSON.parse(
+      (await pub.client.callTool({ name: "get_recording", arguments: { recording_id: 42 } })).content[0].text
+    );
+    assert.equal(rec.recording_id, 42);
+    assert.equal(rec.url, "https://speakr.example.com/recordings/42");
+    assert.equal(
+      rec.markdown_link,
+      "[Architecture Review (#42)](https://speakr.example.com/recordings/42)"
+    );
+
+    // get_transcript with start offset
+    const tr = JSON.parse(
+      (await pub.client.callTool({ name: "get_transcript", arguments: { recording_id: 42, start: 90 } })).content[0]
+        .text
+    );
+    assert.equal(tr.url, "https://speakr.example.com/recordings/42?t=90");
+    assert.equal(tr.markdown_link, "[Recording #42](https://speakr.example.com/recordings/42?t=90)");
+
+    // ask_recordings (chat sources + inquire citations)
+    const chat = JSON.parse(
+      (
+        await pub.client.callTool({
+          name: "ask_recordings",
+          arguments: { recording_id: 42, question: "What?" },
+        })
+      ).content[0].text
+    );
+    assert.equal(chat.url, "https://speakr.example.com/recordings/42");
+    assert.equal(chat.sources[0].url, "https://speakr.example.com/recordings/42?t=10");
+
+    const inquire = JSON.parse(
+      (await pub.client.callTool({ name: "ask_recordings", arguments: { question: "When?" } })).content[0].text
+    );
+    assert.equal(inquire.citations[0].url, "https://speakr.example.com/recordings/42?t=120");
+    assert.equal(
+      inquire.citations[0].markdown_link,
+      "[Architecture Review (#42)](https://speakr.example.com/recordings/42?t=120)"
+    );
+
+    await pub.client.close();
+
+    // Relative fallback when SPEAKR_PUBLIC_URL is unset
+    const rel = await connectClient(mcpRelative.mcpUrl, "alice-token");
+    assert.match(rel.client.getInstructions() || "", /relative paths/);
+    const relRec = JSON.parse(
+      (await rel.client.callTool({ name: "get_recording", arguments: { recording_id: 42 } })).content[0].text
+    );
+    assert.equal(relRec.url, "/recordings/42");
+    await rel.client.close();
+  } finally {
+    await mcpPublic.close();
+    await mcpRelative.close();
     await speakr.close();
   }
 });

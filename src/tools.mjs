@@ -8,6 +8,52 @@ const READ_ONLY_ANNOTATIONS = {
   openWorldHint: false,
 };
 
+export function buildRecordingUrl(publicUrl, recordingId, startTime) {
+  const path = `/recordings/${recordingId}`;
+  const base = publicUrl ? `${publicUrl}${path}` : path;
+  if (typeof startTime === "number" && Number.isFinite(startTime) && startTime >= 0) {
+    return `${base}?t=${Math.floor(startTime)}`;
+  }
+  return base;
+}
+
+export function buildMarkdownLink(title, recordingId, url) {
+  const label =
+    typeof title === "string" && title.trim()
+      ? `${title.trim().replace(/[\[\]]/g, "\\$&")} (#${recordingId})`
+      : `Recording #${recordingId}`;
+  return `[${label}](${url})`;
+}
+
+function withRecordingLink(publicUrl, item, { idKey = "id", titleKey = "title", timeKey = "start_time", fallbackTitle } = {}) {
+  if (!item || typeof item !== "object") return item;
+  const recordingId = item[idKey] ?? item.recording_id ?? item.id;
+  if (recordingId === undefined || recordingId === null) return item;
+  const startTime = timeKey ? item[timeKey] : undefined;
+  const url = buildRecordingUrl(publicUrl, recordingId, startTime);
+  const title = item[titleKey] ?? fallbackTitle;
+  return {
+    ...item,
+    recording_id: recordingId,
+    url,
+    markdown_link: buildMarkdownLink(title, recordingId, url),
+  };
+}
+
+export function buildServerInstructions(config) {
+  const linkExample = config.publicUrl
+    ? `[Title (#42)](${config.publicUrl}/recordings/42)`
+    : "[Title (#42)](/recordings/42)";
+  const base =
+    "Whenever you reference, summarize, or quote a Speakr recording, always include its " +
+    `recording ID as a Markdown link using the returned \`url\` or \`markdown_link\` (for example: ${linkExample}, ` +
+    "or with `?t=<seconds>` when citing a timestamp).";
+  if (!config.publicUrl) {
+    return `${base} Note: SPEAKR_PUBLIC_URL is not configured on this server, so links are relative paths.`;
+  }
+  return base;
+}
+
 function okResult(payload) {
   return {
     content: [
@@ -93,7 +139,7 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
           .optional()
           .describe("Search mode when `query` is set (default: auto)."),
         fields: z
-          .array(z.enum(["title", "participants", "notes", "summary", "transcription"]))
+          .array(z.enum(["title", "participants", "notes", "summary", "transcript"]))
           .optional()
           .describe("Limit keyword search to specific fields (when `query` is set)."),
         cursor: z
@@ -165,7 +211,17 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
           },
           context: "find_recordings (changes)",
         });
-        return { mode: "changes", ...res };
+        return {
+          mode: "changes",
+          ...res,
+          changes: Array.isArray(res.changes)
+            ? res.changes.map((c) =>
+                c?.type === "upsert" && c.recording
+                  ? { ...c, recording: withRecordingLink(config.publicUrl, c.recording) }
+                  : c
+              )
+            : res.changes,
+        };
       }
 
       if (args.query) {
@@ -188,7 +244,13 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
           },
           context: "find_recordings (search)",
         });
-        return { mode: "search", ...res };
+        return {
+          mode: "search",
+          ...res,
+          results: Array.isArray(res.results)
+            ? res.results.map((r) => withRecordingLink(config.publicUrl, r, { idKey: "recording_id" }))
+            : res.results,
+        };
       }
 
       const res = await client.get("/recordings", {
@@ -212,7 +274,13 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
         },
         context: "find_recordings (list)",
       });
-        return { mode: "list", ...res };
+        return {
+          mode: "list",
+          ...res,
+          recordings: Array.isArray(res.recordings)
+            ? res.recordings.map((r) => withRecordingLink(config.publicUrl, r))
+            : res.recordings,
+        };
       },
       {
         logger,
@@ -287,11 +355,11 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
         delete result.external_refs;
       }
 
-      let idx = 0;
-      if (fetchSpeakers) result.speakers = extras[idx++];
-      if (fetchStatus) result.processing_status = extras[idx++];
+        let idx = 0;
+        if (fetchSpeakers) result.speakers = extras[idx++];
+        if (fetchStatus) result.processing_status = extras[idx++];
 
-        return result;
+        return withRecordingLink(config.publicUrl, result);
       },
       { logger, actor }
     )
@@ -367,8 +435,16 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
         context: "get_transcript",
       });
 
+      const url = buildRecordingUrl(config.publicUrl, args.recording_id, args.start);
+      const linkFields = {
+        recording_id: args.recording_id,
+        url,
+        markdown_link: buildMarkdownLink(undefined, args.recording_id, url),
+      };
+
       if (format === "json") {
         return {
+          ...linkFields,
           ...res,
           has_more: res.next_start !== undefined && res.next_start !== null,
         };
@@ -377,6 +453,7 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
       if (typeof res.content === "string" && res.content.length > config.maxTranscriptChars) {
         const originalChars = res.content.length;
         return {
+          ...linkFields,
           ...res,
           content: res.content.slice(0, config.maxTranscriptChars),
           truncated: true,
@@ -387,7 +464,7 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
         };
       }
 
-        return res;
+        return { ...linkFields, ...res };
       },
       {
         logger,
@@ -485,7 +562,24 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
             },
             { timeoutMs: client.qaTimeoutMs, context: "ask_recordings (chat)" }
           );
-          return { mode: "recording_chat", recording_id: args.recording_id, ...res };
+          const recUrl = buildRecordingUrl(config.publicUrl, args.recording_id);
+          const sources = Array.isArray(res.sources)
+            ? res.sources.map((s) =>
+                withRecordingLink(
+                  config.publicUrl,
+                  { ...s, recording_id: s?.recording_id ?? args.recording_id },
+                  { idKey: "recording_id" }
+                )
+              )
+            : res.sources;
+          return {
+            mode: "recording_chat",
+            recording_id: args.recording_id,
+            url: recUrl,
+            markdown_link: buildMarkdownLink(undefined, args.recording_id, recUrl),
+            ...res,
+            sources,
+          };
         }
 
         const filters = {};
@@ -511,7 +605,10 @@ export function registerSpeakrTools(server, client, config, { logger = null, act
           timeoutMs: client.qaTimeoutMs,
           context: "ask_recordings (inquire)",
         });
-          return { mode: "inquire", ...res };
+          const citations = Array.isArray(res.citations)
+            ? res.citations.map((c) => withRecordingLink(config.publicUrl, c, { idKey: "recording_id" }))
+            : res.citations;
+          return { mode: "inquire", ...res, citations };
         },
         {
           logger,
