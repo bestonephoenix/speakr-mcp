@@ -44,6 +44,20 @@ Set `SPEAKR_TOOL_PROFILE=readonly` to omit `ask_recordings` (requiring only the 
 | `TRANSCRIPT_MAX_CHARS` | no | `100000` | Truncation ceiling for `text`/`srt`/`vtt` transcripts. |
 | `SPEAKR_TIMEOUT_MS` | no | `30000` | Upstream read request timeout (ms). |
 | `SPEAKR_QA_TIMEOUT_MS` | no | `120000` | Upstream `ask_recordings` timeout (ms). |
+| `LOG_LEVEL` | no | `info` | Log level: `debug`, `info`, `warn`, `error`, or `silent`. |
+| `LOG_RESOLVE_USER` | no | `true` | Resolve the Speakr username via cached `GET /users/me` for `INFO` logs. |
+
+## Logging
+
+Logs are single-line and level-prefixed (`[DEBUG]`, `[INFO]`, `[WARN]`, `[ERROR]`) so you can filter them cleanly with `docker logs` or any log aggregator:
+
+```text
+2026-12-29T17:38:01.012Z [INFO] mcp.connect user=alice auth=bearer tok=9f4a2c11 ip=172.18.0.5 client=hermes/1.0
+2026-12-29T17:38:02.345Z [INFO] tool.call tool=find_recordings op=search status=ok ms=84 user=alice auth=bearer tok=9f4a2c11 ip=172.18.0.5
+2026-12-29T17:38:05.120Z [INFO] tool.call tool=get_transcript op=json status=ok ms=42 user=alice auth=bearer tok=9f4a2c11 ip=172.18.0.5
+```
+
+`INFO` logs record **who** connected or called a tool (`user`, `auth`, short SHA-256 token prefix `tok`, `ip`, `client`), **which** tool/operation ran, and the outcome/duration — **never** tokens, recording IDs, search queries, questions, or transcript/summary content.
 
 ## Docker Compose
 

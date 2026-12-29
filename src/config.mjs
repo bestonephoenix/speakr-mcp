@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { VALID_LOG_LEVELS } from "./logger.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));
@@ -75,6 +76,14 @@ export function loadConfig(env = process.env) {
   const allowedOrigins = parseList(env.MCP_ALLOWED_ORIGINS);
   const allowAnyOrigin = allowedOrigins.includes("*");
 
+  const logLevel = (env.LOG_LEVEL || "info").trim().toLowerCase();
+  if (!VALID_LOG_LEVELS.has(logLevel)) {
+    throw new Error(
+      `LOG_LEVEL must be one of ${[...VALID_LOG_LEVELS].join(", ")} (got "${logLevel}")`
+    );
+  }
+  const logResolveUser = env.LOG_RESOLVE_USER !== "false";
+
   return {
     version: SERVER_VERSION,
     apiUrl,
@@ -91,5 +100,7 @@ export function loadConfig(env = process.env) {
     maxTranscriptChars,
     allowedOrigins,
     allowAnyOrigin,
+    logLevel,
+    logResolveUser,
   };
 }

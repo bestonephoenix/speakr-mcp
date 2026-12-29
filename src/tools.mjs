@@ -30,11 +30,34 @@ function errorResult(err) {
   };
 }
 
-function withErrorHandling(fn) {
+function withErrorHandling(toolName, fn, { logger, actor, getOp } = {}) {
   return async (args) => {
+    const start = Date.now();
+    const op = getOp ? getOp(args) : undefined;
     try {
-      return okResult(await fn(args));
+      const payload = await fn(args);
+      if (logger) {
+        logger.info("tool.call", {
+          tool: toolName,
+          op,
+          status: "ok",
+          ms: Date.now() - start,
+          ...actor,
+        });
+      }
+      return okResult(payload);
     } catch (err) {
+      if (logger) {
+        logger.warn("tool.call", {
+          tool: toolName,
+          op,
+          status: "error",
+          code: err instanceof SpeakrApiError ? err.code : "unexpected",
+          http: err instanceof SpeakrApiError ? err.status : undefined,
+          ms: Date.now() - start,
+          ...actor,
+        });
+      }
       return errorResult(err);
     }
   };
@@ -43,8 +66,11 @@ function withErrorHandling(fn) {
 /**
  * Register the curated Speakr v2 tools on an McpServer instance bound to a
  * single request's Speakr client (and therefore a single caller's token).
+ *
+ * Logging intentionally records only *who* invoked *which* tool/operation
+ * and the outcome/duration — never recording IDs, queries, questions, or content.
  */
-export function registerSpeakrTools(server, client, config) {
+export function registerSpeakrTools(server, client, config, { logger = null, actor = {} } = {}) {
   // 1. find_recordings — unified browse / search / change-feed
   server.registerTool(
     "find_recordings",
@@ -127,8 +153,10 @@ export function registerSpeakrTools(server, client, config) {
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    withErrorHandling(async (args) => {
-      if (args.cursor) {
+    withErrorHandling(
+      "find_recordings",
+      async (args) => {
+        if (args.cursor) {
         const res = await client.get("/recordings/changes", {
           query: {
             cursor: args.cursor,
@@ -184,8 +212,14 @@ export function registerSpeakrTools(server, client, config) {
         },
         context: "find_recordings (list)",
       });
-      return { mode: "list", ...res };
-    })
+        return { mode: "list", ...res };
+      },
+      {
+        logger,
+        actor,
+        getOp: (args) => (args.cursor ? "changes" : args.query ? "search" : "list"),
+      }
+    )
   );
 
   // 2. get_recording — metadata, summary, notes, speakers, status, events (no raw transcript flood)
@@ -206,7 +240,9 @@ export function registerSpeakrTools(server, client, config) {
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    withErrorHandling(async ({ recording_id, include }) => {
+    withErrorHandling(
+      "get_recording",
+      async ({ recording_id, include }) => {
       const wanted = new Set(include ?? ["summary", "notes"]);
       const detailIncludes = ["summary", "notes"].filter((f) => wanted.has(f));
 
@@ -255,8 +291,10 @@ export function registerSpeakrTools(server, client, config) {
       if (fetchSpeakers) result.speakers = extras[idx++];
       if (fetchStatus) result.processing_status = extras[idx++];
 
-      return result;
-    })
+        return result;
+      },
+      { logger, actor }
+    )
   );
 
   // 3. get_transcript — context-safe, windowed transcript reader
@@ -307,8 +345,10 @@ export function registerSpeakrTools(server, client, config) {
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    withErrorHandling(async (args) => {
-      const format = args.format || "json";
+    withErrorHandling(
+      "get_transcript",
+      async (args) => {
+        const format = args.format || "json";
       const query = {
         format,
         translation: args.translation ? "true" : undefined,
@@ -347,8 +387,14 @@ export function registerSpeakrTools(server, client, config) {
         };
       }
 
-      return res;
-    })
+        return res;
+      },
+      {
+        logger,
+        actor,
+        getOp: (args) => args.format || "json",
+      }
+    )
   );
 
   // 4. ask_recordings — cascaded single-recording chat OR cross-recording inquire
@@ -412,7 +458,9 @@ export function registerSpeakrTools(server, client, config) {
           openWorldHint: false,
         },
       },
-      withErrorHandling(async (args) => {
+      withErrorHandling(
+        "ask_recordings",
+        async (args) => {
         if (args.recording_id !== undefined) {
           const hasMultiFilters =
             args.recording_ids?.length ||
@@ -463,8 +511,14 @@ export function registerSpeakrTools(server, client, config) {
           timeoutMs: client.qaTimeoutMs,
           context: "ask_recordings (inquire)",
         });
-        return { mode: "inquire", ...res };
-      })
+          return { mode: "inquire", ...res };
+        },
+        {
+          logger,
+          actor,
+          getOp: (args) => (args.recording_id !== undefined ? "chat" : "inquire"),
+        }
+      )
     );
   }
 
@@ -485,7 +539,9 @@ export function registerSpeakrTools(server, client, config) {
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    withErrorHandling(async ({ kind, name, email }) => {
+    withErrorHandling(
+      "get_library_info",
+      async ({ kind, name, email }) => {
       switch (kind) {
         case "tags":
           return client.get("/tags", { query: { name }, context: "get_library_info (tags)" });
@@ -501,7 +557,13 @@ export function registerSpeakrTools(server, client, config) {
           return client.get("/users/me", { context: "get_library_info (me)" });
         default:
           throw new SpeakrApiError(`Unsupported kind: ${kind}`, { status: 400, code: "invalid_parameter" });
+        }
+      },
+      {
+        logger,
+        actor,
+        getOp: ({ kind }) => kind,
       }
-    })
+    )
   );
 }

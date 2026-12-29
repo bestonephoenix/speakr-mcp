@@ -4,6 +4,7 @@ import http from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { loadConfig } from "../src/config.mjs";
+import { createLogger } from "../src/logger.mjs";
 import { createMcpHttpServer } from "../src/http-server.mjs";
 
 function startMockSpeakr() {
@@ -124,7 +125,9 @@ function startMockSpeakr() {
     if (url.pathname === "/api/v1/speakers") return json(200, { speakers: [{ id: 8, name: "Alice" }] });
     if (url.pathname === "/api/v1/stats") return json(200, { recordings: { total: 10 } });
     if (url.pathname === "/api/v1/capabilities") return json(200, { api_version: "1.1", features: {} });
-    if (url.pathname === "/api/v1/users/me") return json(200, { id: 1, username: token });
+    if (url.pathname === "/api/v1/users/me") {
+      return json(200, { id: 1, username: token === "super-secret-alice-token" ? "alice" : token });
+    }
 
     return json(404, { error: "Not found", code: "not_found" });
   });
@@ -141,12 +144,13 @@ function startMockSpeakr() {
   });
 }
 
-async function startMcp(envOverrides = {}) {
+async function startMcp(envOverrides = {}, opts = {}) {
   const config = loadConfig({
     MCP_PORT: "3000",
+    LOG_LEVEL: "silent",
     ...envOverrides,
   });
-  const server = createMcpHttpServer(config);
+  const server = createMcpHttpServer(config, opts);
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address();
@@ -490,6 +494,72 @@ test("edge cases: payload limit, parse error, fallback token, feature_disabled, 
   } finally {
     await mcpFallback.close();
     await mcpStrict.close();
+    await speakr.close();
+  }
+});
+
+test("INFO audit logs record who connected/interacted without leaking secrets or content", async () => {
+  const speakr = await startMockSpeakr();
+  const entries = [];
+  const logger = createLogger({
+    level: "info",
+    write: (level, line) => entries.push({ level, line }),
+  });
+  const mcp = await startMcp(
+    { SPEAKR_API_URL: speakr.url, LOG_LEVEL: "info", LOG_RESOLVE_USER: "true" },
+    { logger }
+  );
+
+  try {
+    const secretToken = "super-secret-alice-token";
+    const { client } = await connectClient(mcp.mcpUrl, secretToken);
+    await client.listTools();
+    await client.callTool({ name: "find_recordings", arguments: { query: "confidential-budget" } });
+    await client.callTool({ name: "get_recording", arguments: { recording_id: 42 } });
+    await client.callTool({ name: "get_transcript", arguments: { recording_id: 42, format: "text" } });
+    await client.callTool({
+      name: "ask_recordings",
+      arguments: { recording_id: 42, question: "sensitive-question-xyz" },
+    });
+    await client.close();
+
+    // Cached user lookup should have fired only once for the same token
+    const meCalls = speakr.calls.filter((c) => c.path === "/api/v1/users/me");
+    assert.equal(meCalls.length, 1);
+
+    const allLines = entries.map((e) => e.line).join("\n");
+
+    // Must contain INFO level tag and actor/operation metadata
+    const connectLine = entries.find((e) => e.line.includes("mcp.connect"))?.line || "";
+    assert.match(connectLine, /\[INFO\] mcp\.connect/);
+    assert.match(connectLine, /user=alice/);
+    assert.match(connectLine, /auth=bearer/);
+    assert.match(connectLine, /tok=[0-9a-f]{8}/);
+    assert.match(connectLine, /ip=127\.0\.0\.1/);
+    assert.match(connectLine, /client=test-client\/1\.0\.0/);
+
+    assert.ok(entries.some((e) => /\[INFO\] mcp\.tools_list/.test(e.line)));
+    assert.ok(entries.some((e) => /\[INFO\] tool\.call tool=find_recordings op=search status=ok ms=\d+/.test(e.line)));
+    assert.ok(entries.some((e) => /\[INFO\] tool\.call tool=get_recording status=ok ms=\d+/.test(e.line)));
+    assert.ok(entries.some((e) => /\[INFO\] tool\.call tool=get_transcript op=text status=ok ms=\d+/.test(e.line)));
+    assert.ok(entries.some((e) => /\[INFO\] tool\.call tool=ask_recordings op=chat status=ok ms=\d+/.test(e.line)));
+
+    // Must NOT leak token, query, question, recording ID, or pulled content
+    assert.doesNotMatch(allLines, /super-secret-alice-token/);
+    assert.doesNotMatch(allLines, /confidential-budget/);
+    assert.doesNotMatch(allLines, /sensitive-question-xyz/);
+    assert.doesNotMatch(allLines, /recording_id/);
+    assert.doesNotMatch(allLines, /Agreed on v2/);
+
+    // Verify LOG_LEVEL=warn filters out INFO
+    const warnLines = [];
+    const warnLogger = createLogger({ level: "warn", write: (_l, line) => warnLines.push(line) });
+    warnLogger.info("mcp.connect", { ip: "127.0.0.1" });
+    warnLogger.warn("auth.rejected", { ip: "127.0.0.1" });
+    assert.equal(warnLines.length, 1);
+    assert.match(warnLines[0], /\[WARN\] auth\.rejected/);
+  } finally {
+    await mcp.close();
     await speakr.close();
   }
 });
