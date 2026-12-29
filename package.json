@@ -1,18 +1,20 @@
 {
   "name": "speakr-mcp",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "MCP sidecar for Speakr — native MCP over Streamable HTTP, runs beside the Speakr container",
-  "main": "entrypoint.mjs",
+  "description": "Curated, read-first MCP server for Speakr over Streamable HTTP with per-request Bearer passthrough",
+  "main": "src/index.mjs",
   "scripts": {
-    "start": "node entrypoint.mjs"
+    "start": "node src/index.mjs",
+    "test": "node --test"
   },
   "dependencies": {
-    "@ivotoby/openapi-mcp-server": "^1.16.1",
-    "@modelcontextprotocol/sdk": "^1.30.0"
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.6.7"
   },
   "engines": {
-    "node": ">=20"
-  }
+    "node": ">=22"
+  },
+  "license": "MIT"
 }
