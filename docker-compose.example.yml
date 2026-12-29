@@ -1,41 +1,37 @@
-# speakr-mcp — MCP sidecar for Speakr
+# speakr-mcp v2 — curated, read-first MCP server for Speakr
 #
-# Runs beside the Speakr container on the same Docker network, so the API is
-# reached internally (no SSO / Pangolin round-trip, no open internet).
+# Runs beside the Speakr container on the same Docker network so API traffic
+# stays internal (no SSO / reverse-proxy round-trip).
 #
-# Build from source:
-#   docker build -t speakr-mcp .
-# Or pull from GHCR (if the workflow has published):
-#   docker pull ghcr.io/bestonephoenix/speakr-mcp:latest
+# Multi-user (recommended): leave SPEAKR_TOKEN unset and have each MCP client
+# send its own Speakr API token (or SSO JWT access token) as:
+#   Authorization: Bearer <token>
 #
-# Example:
-#   docker run -d --name speakr-mcp \
-#     --network <speakr's docker network> \
-#     -e SPEAKR_API_URL="http://speakr:8000/api/v1/" \
-#     -e SPEAKR_TOKEN="your-token" \
-#     -p 3000:3000 \
-#     speakr-mcp
+# Single-user fallback: uncomment SPEAKR_TOKEN in .env (keep port bound to
+# 127.0.0.1 or put behind an authenticated reverse proxy).
+
 services:
   speakr-mcp:
-    image: ghcr.io/bestonephoenix/speakr-mcp:latest
+    image: ghcr.io/bestonephoenix/speakr-mcp:v2
     # build: .   # uncomment to build from source instead of pulling
     container_name: speakr-mcp
     restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
-      # Internal address of the Speakr API *as seen from this container*.
-      # IMPORTANT: use the container/service name + internal port, NOT the
-      # public hostname — that's the whole point of the sidecar.
-      SPEAKR_API_URL: "http://speakr:8000/api/v1/"
-      # Your Speakr API token (create in Speakr → Account → API Tokens).
-      # Keep in .env or your secrets manager, not committed.
-      SPEAKR_TOKEN: "${SPEAKR_TOKEN}"
+      SPEAKR_API_URL: "http://speakr:8000/api/v1"
+      # Optional single-user fallback token. Leave unset for per-request Bearer auth.
+      # SPEAKR_TOKEN: "${SPEAKR_TOKEN}"
+      # Tool profile: "qa" (default, 5 tools: read + Q&A) or "readonly" (4 tools, no AI calls)
+      SPEAKR_TOOL_PROFILE: "qa"
       MCP_PORT: "3000"
-      # MCP_HOST: "0.0.0.0"   # default; bind as needed
+      # Optional comma-separated allowed browser Origin values (non-browser clients have no Origin)
+      # MCP_ALLOWED_ORIGINS: "https://chat.example.com"
     ports:
-      - "3000:3000"
-    # Attach to the network your Speakr container is on. Replace with the
-    # real network name (check: docker network ls; docker inspect speakr).
-    # If Speakr is in this same compose file, drop `external: true`.
+      - "127.0.0.1:3000:3000"
     networks:
       - speakr-net
 
